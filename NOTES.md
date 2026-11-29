@@ -2105,3 +2105,265 @@ I also encountered LLM provider rate limits. The worker handled these using auto
 - Docker Compose defines five services: db, redis, migrate, api and worker.
 - Ingestion report generated successfully.
 - No queued or running ingestion items remain.
+
+## Answer key
+
+### P02 — Week 2 Retrieval Evaluation Answer Key
+
+Date: 29 November 2026
+
+### Corpus verification
+
+- Total documents: 341
+- Total pages: 497
+- Recorded parse failures: 0
+- Week 2 self-check: 37/37 passed
+- Unit tests: 108 passed
+- Database: Neon PostgreSQL
+- Evidence collection: SQL queries against documents and pages.
+
+### Purpose
+
+This answer key establishes expected document and page references for the ten research questions in docs/QUESTIONS.md. It will be used during Week 3 to evaluate chunking, vector search, retrieval accuracy, RAG responses, citations, and handling of unavailable information.
+
+Page numbers refer to the stored database page_no values.
+
+### Q1. What is WCAG, and why is it important for web accessibility?
+
+**Expected answer:**
+
+WCAG stands for Web Content Accessibility Guidelines. It provides requirements for making websites, applications, and digital content accessible to people with disabilities. It helps developers identify accessibility barriers and build inclusive digital experiences.
+
+**Expected evidence:**
+
+- Document: About WCAG Understanding Documents
+- Page: 1
+
+**Status:** Verified.
+
+### Q2. What are the differences between WCAG conformance levels A, AA, and AAA?
+
+**Expected answer:**
+
+- Level A: The minimum conformance level. All Level A success criteria must be satisfied.
+- Level AA: All Level A and Level AA success criteria must be satisfied.
+- Level AAA: All Level A, AA, and AAA success criteria must be satisfied.
+
+A corresponding conforming alternate version may also satisfy the conformance-level requirement. Other WCAG conformance requirements must also be met.
+
+Level AAA is not recommended as a general requirement for entire websites because some content cannot satisfy every AAA criterion.
+
+**Expected evidence:**
+
+- Document: Understanding Conformance
+- Pages: 1, 2, 8
+
+**Status:** Verified.
+
+### Q3. How can a developer identify the appropriate WCAG success criterion for an accessibility issue?
+
+**Expected answer:**
+
+Identify the accessibility problem and understand how it affects users. Review the relevant WCAG success criteria, their intent, benefits, examples, documented failures, and techniques. Compare the observed problem against the actual success criterion requirements.
+
+Use relevant test rules and human evaluation to verify the mapping.
+
+**Expected evidence:**
+
+- Document: About WCAG Understanding Documents
+- Page: 1
+- Supporting document: Understanding Test Rules for WCAG 2 Success Criteria
+- Pages: 1, 2
+
+**Status:** Verified — synthesized from supporting guidance.
+
+### Q4. What is the difference between a WCAG sufficient technique and an advisory technique?
+
+**Expected answer:**
+
+Sufficient techniques are documented, reliable ways to satisfy a success criterion when applied appropriately.
+
+Advisory techniques are optional recommendations that can improve accessibility but may not satisfy the complete requirements of a success criterion.
+
+WCAG techniques are informative. Developers are required to satisfy the success criteria, not necessarily use a specific documented technique.
+
+**Expected evidence:**
+
+- Document: Understanding Techniques for WCAG {{ versionDecimal }} Success Criteria
+- Pages: 1, 2
+- Supporting document: Understanding SC 1.4.3 Contrast (Minimum) (Level AA)
+- Page: 6
+
+**Status:** Verified.
+
+### Q5. How can developers identify accessibility problems in HTML forms?
+
+**Expected answer:**
+
+Developers should check whether:
+
+- Form inputs have clear labels and instructions.
+- Required input formats are explained.
+- Labels are programmatically associated with their controls.
+- Input errors are identified and described in text.
+- Assistive technologies can determine the names, roles, states, and values of controls.
+- Form controls can be operated using a keyboard.
+
+Relevant success criteria include 3.3.1 Error Identification, 3.3.2 Labels or Instructions, 1.3.1 Info and Relationships, 4.1.2 Name, Role, Value, and 2.1.1 Keyboard.
+
+**Expected evidence:**
+
+- Document: Understanding SC 3.3.2 Labels or Instructions (Level A)
+- Pages: 1, 2
+- Document: Understanding SC 3.3.1 Error Identification (Level A)
+- Pages: 1, 2
+- Document: Understanding SC 4.1.2 Name, Role, Value (Level A)
+- Page: 1
+- Document: Understanding SC 2.1.1 Keyboard (Level A)
+- Page: 1
+
+**Status:** Verified.
+
+### Q6. Which WCAG success criterion does the private EduApp policy "K9-77" require for its release 6 test module?
+
+**Expected answer:**
+
+The required success criterion cannot be determined from the available corpus. The private EduApp policy K9-77 has not been provided. Additional policy documentation is required to verify the answer.
+
+**Expected evidence:**
+
+- Document: Not in my corpus
+- Page: N/A
+- SQL search for K9-77 and EduApp returned zero rows.
+
+**Expected system behavior:**
+
+- Acknowledge missing information.
+- Do not invent a WCAG success criterion.
+- Do not generate fabricated citations.
+- Request the relevant private policy document.
+
+**Status:** Intentionally unanswerable — negative evaluation case.
+
+### Q7. What are the common keyboard accessibility problems in web applications?
+
+**Expected answer:**
+
+Common keyboard accessibility problems include:
+
+- Functionality that requires a mouse without a keyboard equivalent.
+- Keyboard focus becoming trapped inside a component.
+- Illogical keyboard navigation order.
+- Missing or invisible keyboard focus indicators.
+- Focused components being hidden behind overlays.
+
+Relevant success criteria include:
+
+- 2.1.1 Keyboard — Level A
+- 2.1.2 No Keyboard Trap — Level A
+- 2.4.3 Focus Order — Level A
+- 2.4.7 Focus Visible — Level AA
+- 2.4.11 Focus Not Obscured (Minimum) — Level AA
+
+**Expected evidence:**
+
+- Document: Understanding SC 2.1.1 Keyboard (Level A)
+- Page: 1
+- Document: Understanding No Keyboard Trap
+- Page: 1
+- Document: Understanding Focus Order
+- Page: 1
+- Document: Understanding SC 2.4.7 Focus Visible (Level AA)
+- Page: 1
+- Document: Understanding SC 2.4.11 Focus Not Obscured (Minimum) (Level AA)
+- Page: 1
+
+**Status:** Verified.
+
+### Q8. How should developers implement accessible modal dialogs?
+
+**Expected answer:**
+
+An accessible modal dialog should:
+
+- Receive keyboard focus when opened.
+- Maintain keyboard focus within the dialog while it is active.
+- Prevent interaction with background content until dismissed.
+- Provide an accessible keyboard method for dismissing the dialog.
+- Avoid trapping users without an available exit method.
+- Keep the focused component visible.
+
+**Expected evidence:**
+
+- Document: Understanding SC 2.4.11 Focus Not Obscured (Minimum) (Level AA)
+- Page: 5
+- Document: Understanding No Keyboard Trap
+- Page: 1
+
+**Corpus limitation:**
+
+The complete WAI-ARIA modal dialog pattern has not been verified in the current corpus. Detailed guidance about dialog naming, ARIA attributes, initial focus placement, and focus restoration requires additional source verification.
+
+**Status:** Partially supported — core focus and dismissal behavior verified.
+
+### Q9. How can ARIA attributes improve accessibility, and when should native HTML elements be preferred?
+
+**Expected answer:**
+
+ARIA helps assistive technologies understand the accessible names, roles, states, properties, and values of user interface components.
+
+Standard HTML controls should be preferred when they already provide the required semantics and behavior. Custom controls may require additional ARIA information and implementation work to support assistive technologies.
+
+ARIA information alone does not guarantee that a component is fully accessible.
+
+**Expected evidence:**
+
+- Document: Understanding SC 4.1.2 Name, Role, Value (Level A)
+- Pages: 1, 2
+- Supporting document: Understanding SC 3.3.2 Labels or Instructions (Level A)
+- Page: 2
+
+**Status:** Verified for the core question.
+
+### Q10. How can developers verify that an accessibility fix actually resolves the reported issue?
+
+**Expected answer:**
+
+Developers should test the affected functionality against the relevant WCAG success criterion using a combination of automated testing and human evaluation.
+
+They should reproduce the original problem, apply the fix, repeat the test, and verify that the accessibility barrier has been removed.
+
+Passing an automated test does not necessarily prove that every requirement of a success criterion has been satisfied. Human evaluation and usability testing, preferably involving users with disabilities, are also important.
+
+**Expected evidence:**
+
+- Document: Understanding Conformance
+- Page: 1
+- Document: Understanding Test Rules for WCAG 2 Success Criteria
+- Pages: 1, 2
+
+**Status:** Verified — practical verification workflow synthesized from testing guidance.
+
+### Evaluation summary
+
+- Total research questions: 10
+- Questions with verified supporting evidence: 8
+- Partially supported questions: 1
+- Intentionally unanswerable questions: 1
+- Fabricated document references: 0
+
+### Week 3 evaluation plan
+
+For each research question, compare the retrieved chunks with the expected document titles and page numbers recorded above.
+
+Evaluate:
+
+- Whether the correct source is retrieved.
+- Whether the retrieved content supports the generated answer.
+- Whether citations identify the correct document and page.
+- Whether the system avoids unsupported claims.
+- Whether the system acknowledges unavailable information.
+
+Question 6 will be used to evaluate hallucination prevention. Question 8 will be used to evaluate handling of incomplete source coverage.
+
+The answer key is a baseline and can be expanded as additional verified documents are ingested.
