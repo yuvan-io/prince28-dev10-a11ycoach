@@ -2416,7 +2416,7 @@ structure
 
 ### My decision
 
-Spot checks (5 per strategy, seed 11). For each: could it answer a question on its own?
+Spot checks (5 per strategy, seed 11), recorded before the structure-aware rebuild. For each: could it answer a question on its own? The structure chunk IDs in the table are historical and no longer refer to the same rows after the rebuild.
 
 | # | Strategy | Document, page | Tokens | Makes sense alone? | Problem |
 |---|---|---|---:|---|---|
@@ -2433,13 +2433,25 @@ Spot checks (5 per strategy, seed 11). For each: could it answer a question on i
 
 **Answer key question 1:** What does success criterion 1.4.3 Contrast (Minimum) require?
 
-- **Structure chunk:** ID 57, Understanding SC 1.4.3 Contrast (Minimum) (Level AA), page 1, 146 tokens.
+- **Structure chunk:** ID 5572, Understanding SC 1.4.3 Contrast (Minimum) (Level AA), page 1, 146 tokens.
 - **Fixed chunk:** ID 1023, Understanding SC 1.4.3 Contrast (Minimum) (Level AA), page 1, 399 tokens.
-- **Preferred answer chunk:** Chunk 57 (structure-aware).
+- **Preferred answer chunk:** Chunk 5572 (structure-aware).
+
+### Chunk reference verification after rebuild
+
+After restoring the 400-token structure-aware configuration, the preferred contrast answer chunk was verified again.
+
+Its database ID changed from 57 to 5572, while its content, page number, heading and estimated size of 146 tokens remained unchanged.
+
+The answer-key reference above now uses the verified current ID. The earlier structure-aware spot-check IDs are retained as historical observations because their new IDs were not independently verified.
+
+Rebuilding chunks can change their database IDs. References to chunk IDs must therefore be revalidated after a rebuild.
+
+### Contrast answer comparison
 
 Both chunks contain the complete contrast requirements of 4.5:1 for normal text and 3:1 for large text, including the stated exceptions.
 
-Chunk 57 preserves the Success Criterion heading and provides the complete requirement without unnecessary surrounding content. Chunk 1023 contains additional explanatory content and ends mid-sentence.
+Chunk 5572 preserves the Success Criterion heading and provides the complete requirement without unnecessary surrounding content. Chunk 1023 contains additional explanatory content and ends mid-sentence.
 
 Structure-aware chunking saves 253 estimated tokens (63.4%) for this particular question.
 
@@ -2472,6 +2484,7 @@ Ruff formatting, linting and Python syntax checks passed after the correction.
 I resumed fixed chunking without using --rebuild. The previously processed 248 documents were preserved, and the remaining 73 documents successfully generated 290 chunks in 27.6 seconds.
 
 Both strategies now cover all 321 documents, with 1,580 searchable chunks and 161 additional parent chunks, giving a total of 1,741 stored chunk rows.
+
 ### Worker integration and testing
 
 - Integrated structure-aware chunking into the ingestion worker.
@@ -2494,3 +2507,112 @@ I moved these values into metadata_ and corrected the
 fixture indentation. All 19 integration tests then passed.
 
 The two dependency warnings were non-blocking.
+
+## D11 Stretch 1 — Chunk size experiment
+
+### Experiment
+
+Rebuilt the structure-aware chunks with a 250-token target and compared the statistics with the existing 400-token results. After the experiment, rebuilt the structure-aware chunks again at 400 tokens. These runs used the existing corpus; they were not controlled retrieval-accuracy tests.
+
+| Metric | Structure at 400 tokens | Structure at 250 tokens |
+|---|---:|---:|
+| Documents | 321 | 321 |
+| Searchable chunks | 833 | 1,183 |
+| Parent chunks | 161 | 207 |
+| Estimated searchable tokens | 187,090 | 186,817 |
+| Minimum tokens | 7 | 5 |
+| 10th percentile | 38 | 44 |
+| Median tokens | 246 | 170 |
+| 90th percentile | 389 | 241 |
+| Maximum tokens | 473 | 473 |
+| Tiny chunks (under 20 tokens) | 20 | 23 |
+| Chunks over the target | 25 | 38 |
+| Exact duplicate chunks | 47 | 98 |
+| Largest document's chunk share | Understanding Conformance (3%) | Understanding Conformance (4%) |
+| Code chunks | 1 | 1 |
+| List chunks | 107 | 170 |
+| Text chunks | 725 | 1,012 |
+
+Changing the target from 400 to 250 reduced the median by 76 estimated tokens (about 30.9%) but created 350 more searchable chunks (about 42.0% more). Parent chunks increased by 46 and exact duplicates increased by 51. Chunks above the target increased from 25 to 38; this is possible because structure-aware chunking sometimes keeps coherent units together rather than enforcing a strict limit.
+
+The two over-limit counts use different thresholds (400 and 250), so they should not be interpreted as a comparison against the same ceiling. During the 250-token experiment, fixed chunks were unchanged, but statistics reported against the temporarily lowered 250-token limit naturally counted more fixed chunks as over limit.
+
+### Decision
+
+**Retain structure-aware chunking with a 400-token target.** It produced fewer searchable chunks and exact duplicates while retaining more context per chunk. There is no measured retrieval-accuracy result proving either size is better. The 400-token configuration was restored before the next embeddings lab.
+
+## D11 Stretch 2 — The worst document
+
+The chunk statistics identify Understanding Conformance as the document producing the most searchable chunks in both the fixed and structure-aware strategies.
+
+It accounts for approximately 3% of the searchable chunks in each strategy at the selected 400-token configuration.
+
+Unlike the trainer's demonstration, where release notes account for 44% of all chunks and have limited relevance, our largest document does not dominate the corpus.
+
+### Decision: Retain the document
+
+Understanding Conformance is relevant to A11yCoach because it explains WCAG conformance requirements, accessibility levels, full-page conformance and complete processes.
+
+Removing this document could reduce the system's ability to answer important accessibility compliance questions.
+
+Document selection should be based on relevance, quality and usefulness rather than chunk count alone.
+
+No documents were removed from the corpus. This decision is based on the document's relevance and reported chunk share, not a measured retrieval evaluation.
+
+## D11 Stretch 3 — Table preservation
+
+### Corpus inspection
+
+A read-only database inspection returned:
+
+- Pages with detected Markdown tables: 0
+- Table-kind chunks: 0
+
+Therefore, table header preservation could not be measured using actual detected corpus tables. The parser may have flattened tables into ordinary text, or the detection method may not recognise their format.
+
+### Synthetic table experiment
+
+A small contrast requirements table was tested using both chunking strategies with a target of 25 tokens and a fixed overlap of 5 tokens.
+
+| Metric | Fixed | Structure |
+|---|---:|---:|
+| Chunks | 2 | 1 |
+| Chunk sizes | 24, 21 | 42 |
+| Total estimated tokens | 45 | 42 |
+| Chunks without table headers | 1 | 0 |
+| Complete table preserved | No | Yes |
+| Chunks over target | 0 | 1 |
+
+The fixed strategy separated the table rows from their column headers. Its second chunk also started with a partial row.
+
+The structure-aware strategy recognised the table and preserved its heading, column headers and all rows in a single chunk.
+
+In this synthetic experiment, 50% of fixed chunks lacked the table header, compared with 0% of structure-aware chunks.
+
+### Conclusion
+
+Preserving meaningful content can be more important than strictly enforcing a token limit. Structure-aware chunking preserved the complete table even though its size exceeded the target.
+
+This experiment demonstrates algorithm behaviour only, not corpus-wide retrieval accuracy. No database records were modified during this synthetic test.
+
+## D11 Stretch 4 — Semantic chunking on paper
+
+Semantic chunking divides documents according to changes in meaning. It generates embeddings for sentences or groups of sentences and compares their semantic similarity to identify suitable chunk boundaries.
+
+Unlike fixed and structure-aware chunking, semantic chunking requires an embedding model during the chunking process.
+
+For example, assuming 20 sentences per page and 497 pages, approximately 9940 sentence embeddings could be required before generating the final chunks. This is an illustrative estimate, not a measured workload.
+
+This introduces additional computation, latency and potential API costs.
+
+We did not implement semantic chunking on Day 11 because the embedding infrastructure is scheduled for the next build lab.
+
+Tomorrow's embedding infrastructure can be reused for future semantic chunking experiments, although generating additional sentence embeddings will still have a processing cost.
+
+### Decision
+
+Retain structure-aware chunking with a 400-token target. It preserves meaningful document structure without requiring embedding calls during chunking.
+
+Semantic chunking can be evaluated later using retrieval accuracy, processing time and resource consumption.
+
+No implementation changes were made for this stretch task.
