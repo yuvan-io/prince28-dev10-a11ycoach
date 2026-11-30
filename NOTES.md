@@ -2367,3 +2367,130 @@ Evaluate:
 Question 6 will be used to evaluate hallucination prevention. Question 8 will be used to evaluate handling of incomplete source coverage.
 
 The answer key is a baseline and can be expanded as additional verified documents are ingested.
+
+## D11 · Chunking: two strategies
+
+<!-- chunks:start -->
+| | fixed | structure |
+|---|---|---|
+| Documents | 321 | 321 |
+| Chunks | 747 | 833 |
+| Parents (bigger context) | 0 | 161 |
+| Tokens in all chunks | 212,630 | 187,090 |
+| Smallest | 7 | 7 |
+| 10% are below | 41 | 38 |
+| Median | 398 | 246 |
+| 90% are below | 399 | 389 |
+| Largest | 399 | 473 |
+| Tiny (under 20 tokens) | 20 | 20 |
+| Over the limit | 0 | 25 |
+| Exact duplicates | 3 | 47 |
+| Document with most chunks | Understanding Conformance (3%) | Understanding Conformance (3%) |
+| of kind `code` | 0 | 1 |
+| of kind `list` | 0 | 107 |
+| of kind `text` | 747 | 725 |
+
+Chunk limit: 400 tokens. Histogram (tokens: chunks):
+
+```
+fixed
+       0-49 ######                         89
+      50-99 #####                          75
+    100-199 #####                          81
+    200-299 ##                             28
+    300-399 ############################## 474
+    400-599                                0
+    600-999                                0
+      1000+                                0
+structure
+       0-49 ###########                    111
+      50-99 ###########                    116
+    100-199 #############                  139
+    200-299 ############                   125
+    300-399 ############################## 313
+    400-599 ###                            29
+    600-999                                0
+      1000+                                0
+```
+<!-- chunks:end -->
+
+### My decision
+
+Spot checks (5 per strategy, seed 11). For each: could it answer a question on its own?
+
+| # | Strategy | Document, page | Tokens | Makes sense alone? | Problem |
+|---|---|---|---:|---|---|
+| 1 | structure | Understanding Contrast (Minimum), p4, chunk 518 | 282 | Yes | No section heading |
+| 2 | structure | Understanding Contrast (Minimum), p4, chunk 519 | 371 | Yes | Explains contrast rationale but not the complete requirement |
+| 3 | structure | Understanding Focus Order, p1, chunk 536 | 281 | Yes | No section heading |
+| 4 | structure | Understanding Sensory Characteristics, p1, chunk 660 | 337 | Yes | No section heading |
+| 5 | structure | Understanding Conformance, p12, chunk 953 | 361 | Yes | No section heading |
+| 6 | fixed | Understanding Non-text Content, p1, chunk 1457 | 399 | Partially | Starts mid-sentence |
+| 7 | fixed | Understanding Non-text Content, p2, chunk 1458 | 399 | Partially | Starts mid-sentence |
+| 8 | fixed | Understanding Pause, Stop, Hide, p2, chunk 1471 | 397 | Partially | Starts with a reference to earlier context |
+| 9 | fixed | Understanding Visual Presentation, p1, chunk 1515 | 397 | Yes | No section heading |
+| 10 | fixed | Understanding Non-text Contrast, p7, chunk 1568 | 399 | Partially | Starts mid-sentence |
+
+**Answer key question 1:** What does success criterion 1.4.3 Contrast (Minimum) require?
+
+- **Structure chunk:** ID 57, Understanding SC 1.4.3 Contrast (Minimum) (Level AA), page 1, 146 tokens.
+- **Fixed chunk:** ID 1023, Understanding SC 1.4.3 Contrast (Minimum) (Level AA), page 1, 399 tokens.
+- **Preferred answer chunk:** Chunk 57 (structure-aware).
+
+Both chunks contain the complete contrast requirements of 4.5:1 for normal text and 3:1 for large text, including the stated exceptions.
+
+Chunk 57 preserves the Success Criterion heading and provides the complete requirement without unnecessary surrounding content. Chunk 1023 contains additional explanatory content and ends mid-sentence.
+
+Structure-aware chunking saves 253 estimated tokens (63.4%) for this particular question.
+
+The database search returned 11 matching chunks: five fixed and six structure-aware. Not all matching chunks contained the complete answer.
+
+This manual comparison supports the choice of structure-aware chunking but does not establish automatic retrieval accuracy.
+
+**Strategy decision:** I chose structure-aware chunking because it preserves meaningful content boundaries. All five structure-aware samples started with meaningful sentences, whereas four fixed samples started with incomplete context.
+
+Structure-aware chunking generated 833 searchable chunks and 161 parent chunks across 321 documents. Its median chunk size was 246 tokens, compared with 398 tokens for fixed chunking.
+
+Structure-aware chunking used 187,090 estimated searchable tokens compared with 212,630 for fixed chunking, approximately 12% fewer tokens, excluding parent chunks.
+
+A disadvantage is that structure-aware chunking produced 47 exact duplicates and 25 chunks exceeding 400 tokens. These should be monitored during retrieval evaluation.
+
+**Chunk size:** 400 tokens, because it provides a reasonable balance between context and retrieval precision.
+
+**Overlap:** 60 tokens for fixed chunking.
+
+**Idempotency:** Both strategies returned zero pending documents when rerun.
+
+### One thing that went wrong today, and how I fixed it
+
+Fixed chunking was interrupted twice while communicating with the Neon PostgreSQL database. The script originally displayed only its final result, making progress difficult to monitor.
+
+I added per-document progress logging to scripts/chunk_corpus.py. An indentation error occurred while adding the logging, which I corrected by restoring the proper Python block structure.
+
+Ruff formatting, linting and Python syntax checks passed after the correction.
+
+I resumed fixed chunking without using --rebuild. The previously processed 248 documents were preserved, and the remaining 73 documents successfully generated 290 chunks in 27.6 seconds.
+
+Both strategies now cover all 321 documents, with 1,580 searchable chunks and 161 additional parent chunks, giving a total of 1,741 stored chunk rows.
+### Worker integration and testing
+
+- Integrated structure-aware chunking into the ingestion worker.
+- Verified that repeated ingestion does not create duplicate chunks.
+- Verified parent-child chunk relationships.
+- Verified that chunks survive metadata extraction validation failures.
+- Verified metadata refresh without recreating existing chunks.
+
+**Test results:**
+- Unit tests: 124 passed.
+- Integration tests: 19 passed.
+- Total: 143 passed across both runs.
+
+**Problem and solution:**
+
+The four new chunk storage tests initially failed because
+parser and pages were incorrectly passed as Document attributes.
+
+I moved these values into metadata_ and corrected the
+fixture indentation. All 19 integration tests then passed.
+
+The two dependency warnings were non-blocking.
