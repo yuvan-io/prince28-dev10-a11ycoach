@@ -1,4 +1,4 @@
-"""One job = one document: get the file, parse it, extract its record, store everything.
+"""One job = one document: get the file, parse it, extract its record, cut it into chunks.
 
 A job can run twice (the worker died, or a retry). That is safe, because every step first
 checks what is already in the database: a document is identified by its content hash.
@@ -17,7 +17,9 @@ from arq import Retry
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from a11ycoach.db.chunks import ChunkRepository
 from a11ycoach.db.models import Document, IngestItem
+from a11ycoach.ingest.chunk import chunk_pages
 from a11ycoach.ingest.fetch import RETRYABLE, HostGate, Robots, Source, fetch_one
 from a11ycoach.ingest.parse import ParseError, parse_file
 from a11ycoach.ingest.store import document_id, save_document, save_failure
@@ -40,7 +42,7 @@ def plan(
         if record.get("status") != "downloaded" or (source and record.get("source") != source):
             continue
         doc_id = document_id(record["sha256"])
-        if doc_id in seen:  # already ingested, or the same bytes under a second URL
+        if doc_id in seen:
             continue
         seen.add(doc_id)
         todo.append(record)
@@ -64,7 +66,7 @@ def sha256_of(path: Path) -> str:
 
 
 class Pace:
-    """At most `per_minute` passes a minute, shared by all jobs of this worker (backpressure)."""
+    """At most `per_minute` passes a minute, shared by all jobs of this worker."""
 
     def __init__(self, per_minute: float, clock=time.monotonic, sleep=asyncio.sleep) -> None:
         self._gap, self._clock, self._sleep = 60 / per_minute, clock, sleep
@@ -103,8 +105,8 @@ async def get_file(
         return folder / result["path"]
     problem = f"download {result['status']}: {result.get('error', '')}"
     if result["status"] == "blocked" or result.get("http_status") not in {None, *RETRYABLE}:
-        raise Permanent(problem)  # robots.txt, 403, 404: asking again changes nothing
-    raise RuntimeError(problem)  # 5xx, timeout: worth another try later
+        raise Permanent(problem)
+    raise RuntimeError(problem)
 
 
 async def process(ctx: dict, session: AsyncSession, item: IngestItem) -> tuple[str, int]:
@@ -112,10 +114,10 @@ async def process(ctx: dict, session: AsyncSession, item: IngestItem) -> tuple[s
     record = dict(item.record)
     with tempfile.TemporaryDirectory() as folder:
         path = await get_file(record, Path(folder), ctx["http"])
-        record["sha256"] = await asyncio.to_thread(sha256_of, path)  # what we really have
+        record["sha256"] = await asyncio.to_thread(sha256_of, path)
         doc_id = document_id(record["sha256"])
         document = await session.scalar(select(Document).where(Document.external_id == doc_id))
-        status = "skipped"  # until this run adds something new
+        status = "skipped"
         if document is None:
             try:
                 parsed = await asyncio.to_thread(parse_file, path)
@@ -125,9 +127,12 @@ async def process(ctx: dict, session: AsyncSession, item: IngestItem) -> tuple[s
             await save_document(session, record, parsed)
             document = await session.scalar(select(Document).where(Document.external_id == doc_id))
             status = "done"
+
     pages = int(document.metadata_.get("pages", 0))
-    task = ctx.get("extract")  # None when there is no extract prompt or no model key
+    task = ctx.get("extract")
     note = document.metadata_.get("extract") or {}
+    chunks, problem = ChunkRepository(session), ""
+
     if task and (note.get("prompt") != task["version"] or "error" in note):
         await ctx["pace"].wait()
         text = await document_text(session, document, task["chars"])
@@ -135,43 +140,72 @@ async def process(ctx: dict, session: AsyncSession, item: IngestItem) -> tuple[s
             ctx["gateway"], task["schema"], task["prompt"], task["version"], document.title, text
         )
         await save(session, document, result, task["version"])
+
         if result.record is None:
-            raise Permanent(f"extract: {result.errors[-1][:200]}")
+            problem = f"extract: {result.errors[-1][:200]}"
+        else:
+            await chunks.refresh_metadata(document)
+
         status = "done"
+
+    settings = ctx["settings"]
+
+    if not await chunks.exists(document.id, settings.chunk_strategy):
+        pieces = chunk_pages(
+            await chunks.pages(document.id),
+            settings.chunk_strategy,
+            settings.chunk_tokens,
+            settings.chunk_overlap,
+        )
+        await chunks.replace(document, settings.chunk_strategy, pieces)
+        status = "done"
+
+    if problem:
+        raise Permanent(problem)
+
     return status, pages
 
 
 async def ingest_document(ctx: dict, item_id: int) -> str:
-    """The function the worker runs for every queued item. It never loses an item silently."""
+    """The function the worker runs for every queued item."""
     max_tries = ctx["settings"].ingest_max_tries
+
     async with ctx["sessionmaker"]() as session:
         item = await session.get(IngestItem, item_id)
+
         if item is None or item.status not in ("queued", "running"):
-            return "ignored"  # unknown, or finished by an earlier delivery of this same job
-        if item.attempts >= max_tries:  # started that often and never finished: the worker died
+            return "ignored"
+
+        if item.attempts >= max_tries:
             item.status = "failed"
             item.error = f"gave up: started {item.attempts} times and never finished"
             await session.commit()
             return "failed"
+
         item.status, item.attempts = "running", item.attempts + 1
-        attempt = item.attempts  # counted in Postgres, so it survives a dead worker
+        attempt = item.attempts
         await session.commit()
+
         try:
             item.status, item.pages = await process(ctx, session, item)
             item.error = ""
-        except Permanent as error:  # a poison message: retrying would only waste the queue
+
+        except Permanent as error:
             await session.rollback()
             item.status, item.error = "failed", str(error)[:500]
+
         except Exception as error:
             await session.rollback()
             reason = f"{type(error).__name__}: {error}"[:500]
+
             if attempt >= max_tries:
                 item.status, item.error = "failed", f"gave up after {attempt} tries: {reason}"
             else:
                 item.status, item.error = "queued", f"try {attempt} failed: {reason}"
                 await session.commit()
                 logger.warning("item %s will be retried: %s", item_id, reason)
-                raise Retry(defer=attempt * 30) from error  # in 30 s, then 60 s, then give up
+                raise Retry(defer=attempt * 30) from error
+
         await session.commit()
         logger.info("item %s %s", item_id, item.status)
         return item.status
