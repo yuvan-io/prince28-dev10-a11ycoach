@@ -13,6 +13,7 @@ from a11ycoach.config import Settings, get_settings
 from a11ycoach.db.ingest_jobs import IngestRepository
 from a11ycoach.db.llm_calls import make_recorder
 from a11ycoach.db.session import make_engine, make_sessionmaker
+from a11ycoach.ingest.embed import TokenPace, build_embedder
 from a11ycoach.ingest.fetch import make_client
 from a11ycoach.llm.doc_meta import DocMeta
 from a11ycoach.llm.gateway import build_gateway
@@ -35,6 +36,18 @@ async def startup(ctx: dict) -> None:
     ctx["gateway"] = build_gateway(settings, make_recorder(ctx["sessionmaker"]))
     ctx["http"] = make_client(2)
     ctx["pace"] = Pace(settings.ingest_rpm)
+    ctx["embedder"] = build_embedder(settings)
+    ctx["embed_pace"] = TokenPace(settings.embed_tpm)
+
+    if ctx["embedder"] is None:
+        logger.warning("no embedding model configured: chunks are stored without vectors")
+    else:
+        logger.info(
+            "embedding model ready: %s @ %s dimensions",
+            ctx["embedder"].model,
+            ctx["embedder"].dims,
+        )
+
     ctx["extract"] = None
     if ctx["gateway"].providers:
         try:
@@ -56,8 +69,15 @@ async def startup(ctx: dict) -> None:
 
 
 async def shutdown(ctx: dict) -> None:
-    await ctx["http"].aclose()
-    await ctx["engine"].dispose()
+    embedder = ctx.get("embedder")
+    try:
+        if embedder is not None and hasattr(embedder, "aclose"):
+            await embedder.aclose()
+    finally:
+        try:
+            await ctx["http"].aclose()
+        finally:
+            await ctx["engine"].dispose()
 
 
 def worker_options(settings: Settings, *, embedded: bool = False) -> dict:

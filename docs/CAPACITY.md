@@ -69,3 +69,43 @@ Database capacity, vector indexes and retrieval performance should be reassessed
 ### Key finding
 
 The initial corpus is relatively small. Under the current assumptions, embedding costs are low, while database storage, indexing and retrieval performance require more careful capacity planning.
+
+## Vectors (Day 12)
+
+<!-- vectors:start -->
+Measured today: 833 chunks from 497 pages = 1.7 chunks per page, 187,090 tokens.
+
+| | Today | Full target (1,500 pages) |
+|---|---|---|
+| Chunks | 833 | 2,514 |
+| Vectors at 768 numbers | 2.6 MB | 7.7 MB |
+| The same at 3072 numbers | 10.2 MB | 30.9 MB |
+| The same at 256 numbers | 0.9 MB | 2.6 MB |
+| Embedding everything once, list price | Rs 2.67 | Rs 8.05 |
+
+Rule: memory = chunks x numbers per vector x 4 bytes. Allow the same again for the index.
+For 1,000,000 chunks at 768 numbers: 3.1 GB of vectors.
+<!-- vectors:end -->
+### Day 12 — Updated capacity conclusions
+
+The Day 12 capacity report uses actual structure-aware chunk measurements instead of raw HTML estimates.
+
+- Current corpus: 497 pages, 833 searchable chunks and 187,090 estimated tokens.
+- Average chunks per page: approximately 1.68.
+- Selected embedding model: gemini-embedding-001.
+- Selected dimensions: 768.
+- Full corpus target: 1,500 pages.
+- Projected searchable chunks: 2,514.
+- Projected raw vector storage: 7.7 MB.
+- Estimated vector and index storage: 15.4 MB.
+- Estimated one-time embedding cost: INR 8.05.
+
+Compared with the Day 6 projections, the estimated chunk count decreased by approximately 40.4%, and the estimated raw vector storage decreased by approximately 70.2%.
+
+The selected 768-dimensional configuration achieved 100% Hit@5 and 0.78 MRR on the Day 12 retrieval evaluation dataset.
+
+The Day 12 measurements supersede the initial Day 6 assumptions for current capacity planning.
+
+The embedding price of USD 0.15 per million tokens and exchange rate of INR 95 per USD are planning assumptions, not verified current prices or actual charges.
+
+The index storage estimate must be validated after implementing pgvector indexing. PostgreSQL row overhead, metadata, text storage and other database requirements must also be considered.
