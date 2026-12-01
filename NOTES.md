@@ -2616,3 +2616,265 @@ Retain structure-aware chunking with a 400-token target. It preserves meaningful
 Semantic chunking can be evaluated later using retrieval accuracy, processing time and resource consumption.
 
 No implementation changes were made for this stretch task.
+
+## Day 12 — Corpus Embedding Experiment
+
+### Embedding configuration
+
+- Model: gemini-embedding-001
+- Dimensions: 768
+- Chunk strategy: structure
+- Batch size: 16
+- Initial token rate: 25,000 TPM
+- Successful reduced token rate: 10,000 TPM
+- Database: Neon PostgreSQL
+- Storage table: embedding_cache
+
+### Corpus statistics
+
+- Searchable structure-aware chunks: 833
+- Unique chunk texts: 786
+- Duplicate texts avoided: 47
+- Cached embeddings: 786
+- Missing embeddings: 0
+- Cache coverage: 100%
+- Estimated raw vector storage: 2.415 MB
+
+### Embedding execution results
+
+| Run | New embeddings | Total cached | Result |
+|---|---:|---:|---|
+| Initial experiment | 32 | 32 | Success |
+| Full corpus attempt | 288 | 320 | HTTP 429 |
+| Reduced-rate experiment | 32 | 352 | Success |
+| Remaining corpus | 434 | 786 | Success |
+| Repeated run | 0 | 786 | Cache hit |
+
+### Full embedding completion
+
+```text
+embedded=434 tokens=118,262 requests=28 seconds=710 new_vectors_mb=1.3
+```
+
+### Cache idempotency verification
+
+```text
+gemini-embedding-001 (768 numbers), strategy structure: 786 chunk texts, 786 in the cache, 0 to embed
+embedded=0 tokens=0 requests=0 seconds=1 new_vectors_mb=0.0
+```
+
+### Problem encountered and resolution
+
+The initial full embedding run encountered HTTP 429 after generating 288 additional embeddings.
+
+Google AI Studio showed a peak embedding request rate of 144 against a limit of 100 requests per minute. This suggested that request-rate limiting was the likely cause.
+
+The embedding cache preserved all 320 previously generated vectors.
+
+After reducing the token pacing from 25,000 to 10,000 TPM, a 32-text experiment succeeded. The remaining 434 texts were then embedded successfully.
+
+No paid billing upgrade or API key replacement was required.
+
+### Lessons learned
+
+- SHA256-based deduplication avoids unnecessary embedding generation.
+- Batch-level database commits preserve progress after interruptions.
+- Conservative token pacing helps reduce rate-limit failures.
+- Token pacing alone does not guarantee strict RPM compliance.
+- Cached embeddings allow interrupted operations to resume.
+- Repeated corpus embedding runs are idempotent.
+- A complete cache eliminates unnecessary embedding API usage.
+
+## Embedding models compared
+
+<!-- embeddings:start -->
+| Model @ size | Hit@5 | MRR | Vectors | MB | ms per question | Best score: answerable (median) | unanswerable (max) |
+|---|---|---|---|---|---|---|---|
+| gemini-embedding-001 @ 768 | 100% | 0.78 | 833 | 2.6 | 176 | 0.75 | 0.57 |
+| gemini-embedding-2 @ 768 | 78% | 0.72 | 833 | 2.6 | 154 | 0.73 | 0.66 |
+
+Rank of the first right chunk for every question (- = not in the top 20):
+
+| # | Question | gemini-embedding-001 @ 768 | gemini-embedding-2 @ 768 |
+|---|---|---|---|
+| 1 | What does success criterion 1.4.3 Contrast (Minimum) require? | 1 | 1 |
+| 2 | Which criteria were added in WCAG 2.2? | 1 | 1 |
+| 3 | What is the ARIA pattern for an accessible modal dialog? | 5 | 5 |
+| 4 | Our quiz page has icon-only buttons, a timer that ends the quiz and a  | 3 | 1 |
+| 5 | Compare aria-label and aria-labelledby with examples. | 1 | 1 |
+| 6 | What are the common keyboard accessibility problems in web application | 1 | 10 |
+| 7 | How should developers implement accessible modal dialogs? | 1 | 1 |
+| 8 | How can ARIA attributes improve accessibility, and when should native  | 1 | 1 |
+| 9 | How can developers verify that an accessibility fix actually resolves  | 2 | 7 |
+<!-- embeddings:end -->
+### Second embedding model experiment
+
+Model: gemini-embedding-2
+
+- Dimensions: 768
+- Chunk strategy: structure
+- Batch size: 16
+- Token pacing: 10,000 TPM
+- Initial experiment: 16 embeddings, 3,804 tokens, 1 batch, 4 seconds
+- Remaining corpus: 770 embeddings, 175,640 tokens, 49 batches, 1,058 seconds
+- Total cached embeddings: 786
+- Total estimated tokens processed: 179,444
+- Total successful batches: 50
+- No rate-limit errors reported during this model's corpus generation.
+
+#### Cache idempotency
+
+```text
+gemini-embedding-2 (768 numbers), strategy structure: 786 chunk texts, 786 in the cache, 0 to embed
+embedded=0 tokens=0 requests=0 seconds=1 new_vectors_mb=0.0
+```
+
+Both embedding models completed corpus generation successfully. The comparison reused all cached corpus embeddings.
+
+### Final embedding model selection
+
+Selected model: **gemini-embedding-001 @ 768 dimensions**
+
+#### Reasons for selection
+
+- Hit@5: 100%, compared with 78% for gemini-embedding-2.
+- MRR: 0.78, compared with 0.72.
+- All nine questions with expected sources retrieved at least one expected source within the top five results.
+- Both models have identical vector dimensions and estimated storage requirements.
+- Gemini Embedding 2 had lower measured query embedding latency, but retrieval relevance is the primary selection criterion.
+- The observed similarity gap between answerable and unanswerable questions was larger for Gemini Embedding 1.
+
+#### Missed questions
+
+Gemini Embedding 2 missed two questions at Hit@5:
+
+- Q7: Common keyboard accessibility problems — first expected source at rank 10.
+- Q10: Verification of accessibility fixes — first expected source at rank 7.
+
+Gemini Embedding 1 had no top-five misses. Its weakest successful question was Q3, the ARIA modal dialog pattern, with the first expected source at rank 5.
+
+#### Similarity separation
+
+Gemini Embedding 1:
+
+- Answerable median: 0.750
+- Unanswerable maximum: 0.567
+- Gap: 0.183
+
+Gemini Embedding 2:
+
+- Answerable median: 0.728
+- Unanswerable maximum: 0.655
+- Gap: 0.073
+
+A threshold of 0.65 separated the answerable and unanswerable examples for Gemini Embedding 1 in this test set. This is an experimental observation, not a validated production threshold.
+
+#### Limitations
+
+- The evaluation contains only ten questions, including one intentionally unanswerable question.
+- Some expected sources provide partial rather than complete answer evidence.
+- Hit@5 measures retrieval success, not generated-answer correctness.
+- MRR is based on the first expected source found within the top 20 results.
+- Multi-part questions may require several relevant sources, which a single-hit metric does not measure.
+- Query embedding latency does not include complete end-to-end retrieval and answer generation.
+- No formal cost comparison or repeated latency benchmark was performed.
+
+#### Lessons learned
+
+- A newer embedding model does not necessarily perform better on a particular domain.
+- Domain-specific evaluation is important for model selection.
+- Embeddings from different models must be cached separately.
+- Retrieval quality should be prioritized over small latency improvements.
+- Conservative token pacing and persistent caching make large embedding operations more reliable.
+### Automatic embedding generation in the ingestion worker
+
+#### Implementation
+
+- Extended the ingestion worker to generate embeddings after document chunking.
+- Embedding generation is restricted to the document currently being processed.
+- Existing embeddings are reused through the SHA256, model and dimensions cache key.
+- Initialized a shared embedding client and token pacing object during worker startup.
+- Added embedding client cleanup during worker shutdown.
+- Documents can still be parsed and chunked when no embedder is configured.
+- Temporary embedding failures use the existing worker retry mechanism.
+- Permanent HTTP embedding errors are classified as permanent ingestion failures.
+
+#### Integration testing
+
+Added a FakeEmbedder-based integration test to verify:
+
+- Automatic embedding generation during ingestion.
+- Correct association between chunk hashes and cached embeddings.
+- Correct vector dimensions and normalization.
+- Repeated job delivery does not generate duplicate embeddings.
+- Repeated document ingestion reuses cached vectors.
+- Existing document and chunk records are preserved.
+
+The new test does not require real Gemini API calls.
+
+#### Final test results
+
+| Test category | Result |
+|---|---:|
+| Unit tests | 135 passed |
+| Integration tests | 23 passed |
+| Total tests | 158 passed |
+| New Day 12 tests | 15 |
+| Database migrations | 7 applied successfully |
+| Integration coverage | 60% |
+| Worker ingestion coverage | 81% |
+
+All Ruff linting and formatting checks passed. All 108 applicable files were correctly formatted.
+
+The integration test database was created, migrated, tested and removed successfully.
+
+Two existing non-blocking dependency warnings remain.
+
+#### Day 12 final measurements
+
+| Metric | Result |
+|---|---|
+| Selected embedding model | gemini-embedding-001 |
+| Embedding dimensions | 768 |
+| Batch size | 16 |
+| Token pacing | 10,000 TPM |
+| Processed pages | 497 |
+| Searchable chunks | 833 |
+| Unique cached vectors per model | 786 |
+| Total cached vectors across two models | 1,572 |
+| Total raw cached vector storage | 4.829 MB |
+| Invalid vector dimensions | 0 |
+| Invalid vector norms | 0 |
+| Retrieval Hit@5 | 100% |
+| Retrieval MRR | 0.78 |
+| Measured query embedding latency | 176 ms |
+| Full corpus target | 1,500 pages |
+| Projected searchable chunks | 2,514 |
+| Projected raw vector storage | 7.7 MB |
+| Estimated vector and index storage | 15.4 MB |
+| Illustrative full corpus embedding cost | INR 8.05 |
+
+#### Problems encountered and resolutions
+
+1. The embedding API returned HTTP 429 during initial corpus generation. Previously completed vectors remained in the database. Reducing token pacing to 10,000 TPM allowed the remaining corpus to complete successfully.
+2. The production database reported the embedding migration revision as applied, but the embedding cache table was missing. The table was repaired directly and the schema was subsequently validated with Alembic. The original cause was not established. Fresh integration databases successfully applied all seven migrations.
+3. Gemini Embedding 2 was faster in the measured query embedding experiment but achieved lower retrieval quality. Gemini Embedding 1 was selected based on the domain-specific evaluation results.
+
+#### Lessons learned
+
+- Embeddings represent text as numerical vectors that support semantic similarity comparisons.
+- Persistent caching avoids unnecessary API calls and repeated embedding costs.
+- Model selection should be based on retrieval evaluation rather than model release date.
+- Vector dimensions directly affect storage requirements.
+- Actual corpus measurements provide better capacity estimates than raw HTML assumptions.
+- Background workers can automatically generate embeddings as part of document ingestion.
+
+#### Remaining limitations
+
+- The evaluation dataset contains only ten questions, including one intentionally unanswerable question.
+- Retrieval success does not guarantee complete or correct generated answers.
+- Similarity thresholds require further evaluation.
+- Real worker startup, shutdown and embedding-specific failure handling require additional testing.
+- Embeddings are currently stored in the PostgreSQL cache. Indexed pgvector retrieval and production chat integration are future work.
+
+Day 12 local implementation and testing completed successfully. CI/CD deployment verification is pending.

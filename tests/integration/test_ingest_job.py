@@ -9,8 +9,16 @@ from sqlalchemy import func, select
 
 from a11ycoach.config import Settings
 from a11ycoach.db.ingest_jobs import IngestRepository
-from a11ycoach.db.models import Chunk, Document, IngestItem, IngestJob, ParseFailure
+from a11ycoach.db.models import (
+    Chunk,
+    Document,
+    EmbeddingCache,
+    IngestItem,
+    IngestJob,
+    ParseFailure,
+)
 from a11ycoach.db.session import make_engine, make_sessionmaker
+from a11ycoach.ingest.embed import FakeEmbedder, TokenPace
 from a11ycoach.llm.gateway import FakeLLM, LLMError, LLMGateway
 from a11ycoach.workers.ingest import Pace, ingest_document
 
@@ -41,7 +49,7 @@ async def world(database_url, tmp_path):
     sessionmaker = make_sessionmaker(engine)
 
     async with sessionmaker() as session:
-        for table in (Document, ParseFailure, IngestJob):
+        for table in (EmbeddingCache, Document, ParseFailure, IngestJob):
             await session.execute(table.__table__.delete())
         await session.commit()
 
@@ -266,3 +274,71 @@ async def test_failed_extraction_keeps_chunks_and_retry_refreshes_metadata(world
         assert all(chunk.metadata_["topics"] == ["fees"] for chunk in chunks)
 
     assert await world["count"](Document) == 1
+
+
+async def test_ingestion_embeds_chunks_once_and_reuses_cache(world):
+    ctx, llm = world["ctx"], world["llm"]
+
+    embedder = FakeEmbedder(dims=64)
+
+    ctx["embedder"] = embedder
+    ctx["embed_pace"] = TokenPace(100000, sleep=no_sleep)
+
+    _, (first,) = await world["queue"](world["record"]("fees.md"))
+
+    llm.script = [GOOD]
+
+    assert await ingest_document(ctx, first) == "done"
+
+    assert await world["count"](Document) == 1
+
+    async with ctx["sessionmaker"]() as session:
+        chunks = list(
+            await session.scalars(
+                select(Chunk).where(
+                    Chunk.kind != "parent",
+                    Chunk.strategy == ctx["settings"].chunk_strategy,
+                )
+            )
+        )
+
+        cached = list(
+            await session.scalars(
+                select(EmbeddingCache).where(
+                    EmbeddingCache.model == embedder.model,
+                    EmbeddingCache.dims == embedder.dims,
+                )
+            )
+        )
+
+        assert chunks
+        assert cached
+
+        assert {row.sha256 for row in cached} == {chunk.sha256 for chunk in chunks}
+
+        assert all(len(row.vector) == 64 for row in cached)
+
+        assert all(
+            abs(sum(value * value for value in row.vector) ** 0.5 - 1.0) < 0.001 for row in cached
+        )
+
+    original_calls = embedder.calls
+    original_cache_count = await world["count"](EmbeddingCache)
+    original_chunk_count = await world["count"](Chunk)
+
+    assert original_calls > 0
+    assert original_cache_count > 0
+
+    # Deliver the same completed job again.
+    assert await ingest_document(ctx, first) == "ignored"
+
+    # Create another job for the same document.
+    _, (again,) = await world["queue"](world["record"]("fees.md"))
+
+    assert await ingest_document(ctx, again) == "skipped"
+
+    assert embedder.calls == original_calls
+    assert await world["count"](EmbeddingCache) == original_cache_count
+    assert await world["count"](Chunk) == original_chunk_count
+    assert await world["count"](Document) == 1
+    assert llm.calls == 1

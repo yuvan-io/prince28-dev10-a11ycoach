@@ -1,4 +1,4 @@
-"""One job = one document: get the file, parse it, extract its record, cut it into chunks.
+"""One job = one document: get the file, parse it, extract its record, chunk it, embed it.
 
 A job can run twice (the worker died, or a retry). That is safe, because every step first
 checks what is already in the database: a document is identified by its content hash.
@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from a11ycoach.db.chunks import ChunkRepository
 from a11ycoach.db.models import Document, IngestItem
 from a11ycoach.ingest.chunk import chunk_pages
+from a11ycoach.ingest.embed import EmbeddingError, embed_chunks
 from a11ycoach.ingest.fetch import RETRYABLE, HostGate, Robots, Source, fetch_one
 from a11ycoach.ingest.parse import ParseError, parse_file
 from a11ycoach.ingest.store import document_id, save_document, save_failure
@@ -159,6 +160,25 @@ async def process(ctx: dict, session: AsyncSession, item: IngestItem) -> tuple[s
         )
         await chunks.replace(document, settings.chunk_strategy, pieces)
         status = "done"
+
+    embedder = ctx.get("embedder")
+
+    if embedder:
+        try:
+            made = await embed_chunks(
+                session,
+                embedder,
+                settings.chunk_strategy,
+                batch=settings.embed_batch,
+                pace=ctx.get("embed_pace"),
+                document_id=document.id,
+            )
+        except EmbeddingError as error:
+            if error.status in (400, 401, 403, 404):
+                raise Permanent(f"embed: {error}") from error
+            raise
+
+        status = "done" if made["embedded"] else status
 
     if problem:
         raise Permanent(problem)
