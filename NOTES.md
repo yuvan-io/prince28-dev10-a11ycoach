@@ -2617,7 +2617,31 @@ Semantic chunking can be evaluated later using retrieval accuracy, processing ti
 
 No implementation changes were made for this stretch task.
 
-## Day 12 — Corpus Embedding Experiment
+## D12 · Embeddings and vector search
+
+### Objectives and baseline
+
+- Generate semantic embeddings for structure-aware chunks, persist them in a reusable cache, compare embedding models and estimate vector capacity.
+- Extend the ingestion worker to embed new documents automatically.
+- Feature branch: `feat/day-12-embeddings`.
+- Baseline: 124 unit tests and 19 integration tests (143 total).
+
+### Database and embedding engine
+
+- Migration: `ef1761548588_add_embedding_cache.py`, following `be4bcd7cfa99`.
+- Table: `embedding_cache`, with composite primary key `(sha256, model, dims)`, a PostgreSQL REAL array for the vector, and a creation timestamp.
+- Implemented `src/a11ycoach/ingest/embed.py` with API and deterministic fake embedders, batching, token pacing, vector normalization, cosine similarity, retry handling and persistent cache lookup.
+- Missing unique leaf chunk texts are embedded; parent chunks are excluded. Successful batches are committed independently. Model and dimension changes use separate cache entries.
+- The API key is supplied through environment configuration; no real credentials belong in Git.
+- Added `scripts/embed_corpus.py` for resumable corpus embedding and `scripts/compare_embeddings.py` for retrieval evaluation.
+- The production schema required a direct table repair after Alembic reported the revision at head without the table present. The root cause remains unknown. Subsequent `alembic check` reported no new upgrade operations. Fresh test databases applied the migration normally.
+
+### Retrieval evaluation dataset
+
+- Dataset: `eval/retrieval_set.jsonl`; ten questions, nine with expected sources and one intentionally unanswerable (Q6: website-specific legal compliance in India).
+- Expected sources are matched by document title, URL or path substring, optionally constrained to a page range.
+- Hit@5 measures the fraction of answerable questions with at least one expected source among the first five results. MRR averages reciprocal first-hit ranks, with misses contributing zero; this experiment searches up to 20 results for rank measurement.
+- The comparison uses cosine similarity over cached vectors, not an indexed pgvector search. Some expected sources provide only partial evidence, particularly for WCAG 2.2 additions and modal dialog patterns.
 
 ### Embedding configuration
 
@@ -2675,17 +2699,7 @@ After reducing the token pacing from 25,000 to 10,000 TPM, a 32-text experiment 
 
 No paid billing upgrade or API key replacement was required.
 
-### Lessons learned
-
-- SHA256-based deduplication avoids unnecessary embedding generation.
-- Batch-level database commits preserve progress after interruptions.
-- Conservative token pacing helps reduce rate-limit failures.
-- Token pacing alone does not guarantee strict RPM compliance.
-- Cached embeddings allow interrupted operations to resume.
-- Repeated corpus embedding runs are idempotent.
-- A complete cache eliminates unnecessary embedding API usage.
-
-## Embedding models compared
+### Embedding models compared
 
 <!-- embeddings:start -->
 | Model @ size | Hit@5 | MRR | Vectors | MB | ms per question | Best score: answerable (median) | unanswerable (max) |
@@ -2707,6 +2721,9 @@ Rank of the first right chunk for every question (- = not in the top 20):
 | 8 | How can ARIA attributes improve accessibility, and when should native  | 1 | 1 |
 | 9 | How can developers verify that an accessibility fix actually resolves  | 2 | 7 |
 <!-- embeddings:end -->
+
+The generated rank table numbers only the nine answerable questions. Rows 6–9 correspond to original questions Q7–Q10; original Q6 is excluded. The generated table is retained for reproducibility.
+
 ### Second embedding model experiment
 
 Model: gemini-embedding-2
@@ -2763,9 +2780,9 @@ Gemini Embedding 1:
 
 Gemini Embedding 2:
 
-- Answerable median: 0.728
+- Answerable median: approximately 0.735
 - Unanswerable maximum: 0.655
-- Gap: 0.073
+- Gap: approximately 0.080
 
 A threshold of 0.65 separated the answerable and unanswerable examples for Gemini Embedding 1 in this test set. This is an experimental observation, not a validated production threshold.
 
@@ -2779,13 +2796,23 @@ A threshold of 0.65 separated the answerable and unanswerable examples for Gemin
 - Query embedding latency does not include complete end-to-end retrieval and answer generation.
 - No formal cost comparison or repeated latency benchmark was performed.
 
-#### Lessons learned
+### Vector capacity planning
 
-- A newer embedding model does not necessarily perform better on a particular domain.
-- Domain-specific evaluation is important for model selection.
-- Embeddings from different models must be cached separately.
-- Retrieval quality should be prioritized over small latency improvements.
-- Conservative token pacing and persistent caching make large embedding operations more reliable.
+Implemented `scripts/vector_capacity.py` and generated the Day 12 block in `docs/CAPACITY.md` using `--full-pages 1500`.
+
+| Metric | Current corpus | Full target |
+|---|---:|---:|
+| Pages | 497 | 1,500 |
+| Searchable chunks | 833 | 2,514 |
+| Raw vectors at 768 dimensions | 2.6 MB | 7.7 MB |
+| Raw vectors at 3,072 dimensions | 10.2 MB | 30.9 MB |
+| Raw vectors at 256 dimensions | 0.9 MB | 2.6 MB |
+| Illustrative embedding cost | INR 2.67 | INR 8.05 |
+
+The current corpus contains 187,090 estimated chunk tokens and approximately 1.68 chunks per page. The full target is projected using the measured chunk density. Raw float32 vector storage is chunks × dimensions × 4 bytes. Allowing the same again for an index gives an illustrative 15.4 MB at 768 dimensions, excluding other database overhead. The price assumption is USD 0.15 per million tokens at INR 95/USD, not a verified current price or actual invoice.
+
+Compared with Day 6, the projected chunk count fell from 4,221 to 2,514 (40.4%), and projected raw vector storage fell from 24.73 MiB (25.93 MB) to about 7.72 MB (70.2%). These are planning estimates, not measured physical database savings. The cache stores unique texts, whereas the capacity report estimates one vector per searchable chunk.
+
 ### Automatic embedding generation in the ingestion worker
 
 #### Implementation
@@ -2854,16 +2881,12 @@ Two existing non-blocking dependency warnings remain.
 | Estimated vector and index storage | 15.4 MB |
 | Illustrative full corpus embedding cost | INR 8.05 |
 
-#### Problems encountered and resolutions
-
-1. The embedding API returned HTTP 429 during initial corpus generation. Previously completed vectors remained in the database. Reducing token pacing to 10,000 TPM allowed the remaining corpus to complete successfully.
-2. The production database reported the embedding migration revision as applied, but the embedding cache table was missing. The table was repaired directly and the schema was subsequently validated with Alembic. The original cause was not established. Fresh integration databases successfully applied all seven migrations.
-3. Gemini Embedding 2 was faster in the measured query embedding experiment but achieved lower retrieval quality. Gemini Embedding 1 was selected based on the domain-specific evaluation results.
-
 #### Lessons learned
 
 - Embeddings represent text as numerical vectors that support semantic similarity comparisons.
-- Persistent caching avoids unnecessary API calls and repeated embedding costs.
+- Persistent caching, SHA256 deduplication and batch-level commits avoid unnecessary API calls and preserve progress after interruptions.
+- Conservative token pacing reduces rate-limit failures but does not enforce strict RPM compliance.
+- Separate models and dimensions require separate cache entries.
 - Model selection should be based on retrieval evaluation rather than model release date.
 - Vector dimensions directly affect storage requirements.
 - Actual corpus measurements provide better capacity estimates than raw HTML assumptions.
@@ -2876,5 +2899,12 @@ Two existing non-blocking dependency warnings remain.
 - Similarity thresholds require further evaluation.
 - Real worker startup, shutdown and embedding-specific failure handling require additional testing.
 - Embeddings are currently stored in the PostgreSQL cache. Indexed pgvector retrieval and production chat integration are future work.
+
+### Day 12 status
+
+- Milestones 0–6: completed locally.
+- Milestone 7: worker integration and full local tests completed.
+- Ruff lint and formatting, Git diff checks and `.env` exclusion verified.
+- Commit, push, pull request, CI, merge, CD and live verification: pending confirmation.
 
 Day 12 local implementation and testing completed successfully. CI/CD deployment verification is pending.
